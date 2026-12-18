@@ -3,14 +3,22 @@ name = "ckge-utils"
 version = "0.1.0"
 description = "Utilities for Continual Knowledge Graph Embedding"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 authors = [
   {name = "Gerard Pons Recasens"}
 ]
 
 dependencies = [
-  "pykeen>=1.10",
+  "pykeen>=1.10.2,<1.12",
+  "numpy",
+  "pandas",
+  "torch",
+]
+
+[project.optional-dependencies]
+notebook = ["jupyterlab"]
+dashboard = [
   "gradio==5.49.1",
   "plotly==5.24.1",
 ]
