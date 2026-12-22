@@ -42,7 +42,11 @@ def _trend(frame, metric, tested):
                         margin=dict(t=18, b=58, l=85, r=22))
     chart.update_xaxes(title="Training snapshot", type="category", showgrid=False)
     chart.update_yaxes(title=metric.upper() if metric in ALIASES else metric.replace("_", " ").title(),
-                       automargin=True, gridcolor="#e2e8f0")
+                       automargin=True, gridcolor="#e2e8f0", rangemode="tozero")
+    # Keep signed metrics visible. Give a flat zero series a non-degenerate axis.
+    valid = [float(v) for v in series if isfinite(v)]
+    if valid and min(valid) >= 0:
+        chart.update_yaxes(range=[0, max(valid) * 1.08 or 1])
     return chart
 
 

@@ -1,7 +1,42 @@
 """Transfer learned state into a larger, natively constructed ERModel."""
+from copy import deepcopy
+
 import torch
 from pykeen.models import ERModel
 from pykeen.nn import Embedding
+
+
+def embedding_tables(model):
+    """Yield the physical tables allowed to grow along dimension zero."""
+    seen = set()
+    for kind in ("entity", "relation"):
+        for rep in getattr(model, kind + "_representations"):
+            if not isinstance(rep, Embedding):
+                raise TypeError(f"Unsupported representation {type(rep)}")
+            weight, = (m.weight for m in rep.modules() if isinstance(m, torch.nn.Embedding))
+            if id(weight) in seen:
+                raise ValueError("Shared embedding tables require a dedicated transfer policy")
+            seen.add(id(weight))
+            yield kind, weight
+
+
+@torch.no_grad()
+def resized_copy(model, factory):
+    """Build the target for expand() when the original constructor is unavailable."""
+    target = deepcopy(model)
+    target.num_entities = factory.num_entities
+    target.num_relations = factory.real_num_relations * (2 if model.use_inverse_triples else 1)
+    for kind, size in (("entity", target.num_entities), ("relation", target.num_relations)):
+        for rep in getattr(target, kind + "_representations"):
+            table = rep._embeddings
+            if rep.max_id == size:
+                continue
+            # Keep the Parameter object: some regularizers refer to it directly.
+            rep.max_id = table.num_embeddings = size
+            table.weight.set_(table.weight.new_empty(size, table.embedding_dim))
+            rep.reset_parameters()
+            rep.post_parameter_update()
+    return target
 
 
 @torch.no_grad()
@@ -35,20 +70,9 @@ def expand(model: ERModel, factory, build, *, previous=None, entity_init=None, r
         raise ValueError("Builder must preserve the inverse policy and use the new factory")
     if type(target) is not type(model):
         raise ValueError("Model type changed")
-    tables = {}
-    for kind, mapping, init in (
-        ("entity", factory.entity_to_id, entity_init),
-        ("relation", factory.relation_to_id, relation_init),
-    ):
-        for rep in getattr(target, kind + "_representations"):
-            if not isinstance(rep, Embedding):
-                raise TypeError(f"Unsupported representation {type(rep)}")
-            weight, = (
-                module.weight for module in rep.modules() if isinstance(module, torch.nn.Embedding)
-            )
-            if id(weight) in tables:
-                raise ValueError("Shared embedding tables require a dedicated transfer policy")
-            tables[id(weight)] = (mapping, init)
+    tables = {id(weight): (factory.entity_to_id, entity_init) if kind == "entity"
+              else (factory.relation_to_id, relation_init)
+              for kind, weight in embedding_tables(target)}
 
     source = model.state_dict(keep_vars=True)
     state = target.state_dict(keep_vars=True)
